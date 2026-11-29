@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Body Tracker</title>
+<meta name="description" content="Personal body tracker: see which muscles are fresh, recovering, ready, neglected or sore.">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#ECEFF3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0E1117" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Body">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+html{box-sizing:border-box;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px);-webkit-text-size-adjust:100%}
+body{margin:0}
+[hidden]{display:none!important}
+/* Layout: one screen. The sketch is the page; a strip of muscle names drives the camera. Wide screens move the names beside the sketch. */
+:root{
+  --bg:#ECEFF3; --surface:#FFFFFF; --stage:#F7F8FA; --ink:#1B2230; --muted:#5A6477; --line:#D3D9E2;
+  --accent:#2B4FD8; --on-accent:#FFFFFF;
+  --recent:#D9423A; --fading:#EE9A1F; --ready:#2F9E5C; --neglect:#7F8899; --sore:#1B2230;
+  --display:"Space Grotesk","Avenir Next","Segoe UI",sans-serif;
+  --body:"Inter",-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#0E1117; --surface:#181C25; --stage:#12151C; --ink:#E6E9F0; --muted:#9AA3B5; --line:#2B3140;
+    --accent:#8AA2FF; --on-accent:#0B1030;
+    --recent:#F0645C; --fading:#F2A93B; --ready:#48C07C; --neglect:#8E97A8; --sore:#E6E9F0; color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0E1117; --surface:#181C25; --stage:#12151C; --ink:#E6E9F0; --muted:#9AA3B5; --line:#2B3140;
+  --accent:#8AA2FF; --on-accent:#0B1030;
+  --recent:#F0645C; --fading:#F2A93B; --ready:#48C07C; --neglect:#8E97A8; --sore:#E6E9F0; color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font:400 15px/1.45 var(--body);-webkit-tap-highlight-color:transparent;
+  display:flex;flex-direction:column;overflow:hidden}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.gut{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+
+/* Top bar */
+.top{display:flex;align-items:center;gap:10px;padding-block:10px 8px;flex:none}
+.top h1{margin:0;font:700 20px/1 var(--display);letter-spacing:-.01em;flex:1;min-width:0}
+.seg{display:flex;border:1px solid var(--ink);border-radius:8px;overflow:hidden;flex:none}
+.seg button{border:0;background:var(--surface);padding:8px 14px;font-weight:500;font-size:14px;min-height:36px}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--surface)}
+.note{display:flex;gap:10px;align-items:center;justify-content:space-between;font-size:13px;color:var(--muted);padding-block:0 8px;flex:none}
+.link{border:0;background:none;padding:4px 0;color:var(--accent);font-weight:600;font-size:13px;text-decoration:underline;text-underline-offset:3px}
+
+/* Main area */
+.main{flex:1;min-height:0;display:flex;flex-direction:column}
+.row{flex:1;min-height:0;display:flex}
+.stage{flex:1;min-width:0;min-height:0;position:relative;background:var(--stage);border-block:1px solid var(--line)}
+#map{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:manipulation}
+#map,#map *,.chips,.chips *,.list,.list *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.view{transition:opacity .2s}
+.view[data-off]{opacity:0;pointer-events:none}
+.lines{fill:var(--ink);pointer-events:none}
+.shape{stroke-width:5;stroke-linejoin:round;cursor:pointer;transition:opacity .25s}
+.shape.s-recent{fill:var(--recent);stroke:var(--recent);fill-opacity:.85;stroke-opacity:.85}
+.shape.s-fading{fill:var(--fading);stroke:var(--fading);fill-opacity:.85;stroke-opacity:.85}
+.shape.s-ready{fill:var(--ready);stroke:var(--ready);fill-opacity:.85;stroke-opacity:.85}
+.shape.s-neglect{fill:var(--neglect);stroke:var(--neglect);fill-opacity:.3;stroke-opacity:1;stroke-width:3;stroke-dasharray:9 7}
+.has-sel .shape:not(.sel){opacity:.22}
+.ring{fill:none;stroke:var(--accent);stroke-width:3;stroke-linejoin:round;pointer-events:none;vector-effect:non-scaling-stroke}
+.hatch{pointer-events:none;stroke-linejoin:round}
+.hatch-line{stroke:var(--sore);stroke-width:3}
+.has-sel .hatch:not(.sel){opacity:.22}
+.outline{fill:none;stroke:var(--accent);stroke-width:1.5;stroke-dasharray:5 4;pointer-events:none;vector-effect:non-scaling-stroke}
+.tag{font:600 13px var(--body);fill:var(--ink);paint-order:stroke;stroke:var(--stage);stroke-width:4;pointer-events:none;text-anchor:middle}
+.side-tag{position:absolute;top:8px;font:500 11px/1 var(--body);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);pointer-events:none}
+.side-tag.a{left:max(12px,env(safe-area-inset-left,0px))}.side-tag.b{right:12px}
+.key{position:absolute;left:max(8px,env(safe-area-inset-left,0px));bottom:8px;margin:0;padding:8px 10px;list-style:none;display:grid;gap:5px;
+  background:var(--surface);border:1px solid var(--line);border-radius:8px;font-size:12px;line-height:1.2;pointer-events:none}
+.key li{display:flex;align-items:center;gap:7px}
+.key b{font-weight:600}
+.zoomed .key,.editing .key{display:none}
+.hint{margin:0;font-size:13.5px;color:var(--muted)}
+.editing #map{touch-action:none}
+.h-dot{fill:var(--surface);stroke:var(--accent);stroke-width:2.5;vector-effect:non-scaling-stroke;pointer-events:none}
+.h-dot.on{fill:var(--accent)}
+.h-mid{fill:var(--accent);opacity:.55;pointer-events:none}
+.h-hit{fill:transparent;cursor:grab;touch-action:none}
+
+/* Selection bar and legend */
+.bar{flex:none;min-height:62px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding-block:8px;background:var(--surface);border-bottom:1px solid var(--line)}
+.bar .ghost{padding:8px 12px;min-height:40px;font-size:14px}
+.bar-acts{display:flex;gap:8px;flex:none}
+.bar-t{flex:1;min-width:0}
+.bar-t b{display:block;font:700 17px/1.2 var(--display)}
+.bar-t span{display:block;font-size:13px;color:var(--muted)}
+.primary{border:0;background:var(--accent);color:var(--on-accent);border-radius:8px;padding:10px 18px;font-weight:600;min-height:44px;flex:none}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12.5px;color:var(--muted);margin:0;padding:0;list-style:none}
+.legend li{display:flex;align-items:center;gap:6px}
+.sw{width:14px;height:14px;border-radius:4px;flex:none}
+.sw.s-recent{background:var(--recent)}.sw.s-fading{background:var(--fading)}.sw.s-ready{background:var(--ready)}.sw.s-neglect{background:color-mix(in srgb,var(--neglect) 30%,transparent);border:1.5px dashed var(--neglect)}
+.sw.sore{background:repeating-linear-gradient(45deg,var(--sore) 0 2px,transparent 2px 5px);border:1px solid var(--sore)}
+
+/* Muscle names: chip row on phones */
+.chips{flex:none;width:152px;display:flex;flex-direction:column;overflow-y:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;
+  background:var(--surface);border-block:1px solid var(--line);border-left:1px solid var(--line);padding-right:env(safe-area-inset-right,0px)}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;display:flex;align-items:center;gap:7px;border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:9px 14px;font-weight:500;font-size:14px;min-height:42px;white-space:nowrap}
+.chips .chip{flex:1 0 32px;min-height:0;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:0 10px;font-size:13.5px;justify-content:flex-start;
+  transition:opacity .4s ease-out,transform .4s cubic-bezier(.2,.8,.2,1)}
+.chips .chip:last-child{border-bottom:0}
+.chips .chip small{margin-left:auto;font-size:11.5px}
+.chips.reveal .chip:not(.in){opacity:.25;transform:translateX(10px)}
+@media (prefers-reduced-motion:reduce){.chips .chip{transition:none}.chips.reveal .chip:not(.in){opacity:1;transform:none}}
+.chip[aria-pressed="true"]{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+.chip small{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.chip[aria-pressed="true"] small{color:inherit;opacity:.75}
+.dot{width:9px;height:9px;border-radius:50%;flex:none}
+.dot.s-recent{background:var(--recent)}.dot.s-fading{background:var(--fading)}.dot.s-ready{background:var(--ready)}.dot.s-neglect{background:transparent;border:2px solid var(--neglect)}
+.dot.is-sore{box-shadow:0 0 0 2px var(--surface),0 0 0 4px var(--sore)}
+.side{display:none}
+
+/* Wide screens: names in a column beside the sketch */
+@media (min-width:700px){
+  .main{flex-direction:row}
+  .stage{border:1px solid var(--line);border-radius:10px;margin-left:max(16px,env(safe-area-inset-left,0px));margin-bottom:16px}
+  .chips{display:none}
+  .col-a>.bar{display:none}
+  .side{display:flex;flex-direction:column;gap:12px;width:330px;flex:none;min-height:0;padding:0 max(16px,env(safe-area-inset-right,0px)) 16px 16px}
+  .side .bar{display:flex;border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+  .list{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:6px;margin:0;padding:2px}
+  .list .chip{border-radius:8px;justify-content:flex-start;width:100%}
+  .list .chip small{margin-left:auto}
+}
+.col-a{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
+
+/* Log dialogue */
+.scrim{position:fixed;inset:0;background:rgba(8,10,18,.5);border:0;padding:0;z-index:20}
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:21;background:var(--surface);border-radius:16px 16px 0 0;max-height:92%;overflow-y:auto;
+  padding:14px max(16px,env(safe-area-inset-right,0px)) calc(16px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));
+  display:flex;flex-direction:column;gap:14px;box-shadow:0 -10px 30px rgba(8,10,18,.25);transform:translateY(104%);transition:transform .4s cubic-bezier(.2,.9,.3,1)}
+.sheet::before{content:"";width:36px;height:4px;border-radius:2px;background:var(--line);align-self:center;flex:none;margin-bottom:-4px}
+#modal.open .sheet{transform:none}
+.scrim{opacity:0;transition:opacity .3s}
+#modal.open .scrim{opacity:1}
+#modal:not(.open) .scrim{pointer-events:none}
+.toast{position:fixed;top:calc(env(safe-area-inset-top,0px) + 12px);left:50%;z-index:30;background:var(--ink);color:var(--surface);padding:10px 14px;border-radius:8px;font-size:14px;font-weight:500;white-space:nowrap;
+  display:flex;gap:8px;align-items:center;pointer-events:none;transform:translate(-50%,-160%);opacity:0;transition:transform .35s cubic-bezier(.2,.8,.2,1),opacity .25s}
+.toast.show{transform:translate(-50%,0);opacity:1}
+.toast i{width:8px;height:8px;border-radius:50%;background:var(--ready)}
+@keyframes up{from{transform:translateY(40px);opacity:0}}
+@media (min-width:700px){
+  .sheet{left:50%;right:auto;bottom:auto;top:50%;transform:translate(-50%,-50%);width:440px;border-radius:14px;padding:18px;transform:translate(-50%,-46%);opacity:0;transition:transform .3s cubic-bezier(.2,.9,.3,1),opacity .2s}
+  #modal.open .sheet{transform:translate(-50%,-50%);opacity:1}
+  .sheet::before{display:none}
+}
+@media (prefers-reduced-motion:reduce){.sheet,.scrim{transition:none}.toast{transition:opacity .2s;transform:translate(-50%,0)}.view,.shape{transition:none}}
+.sheet h2{margin:0;font:700 22px/1.15 var(--display)}
+.sheet .sub{margin:2px 0 0;font-size:13px;color:var(--muted)}
+.field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.field>span,.lab{font-size:12px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.opt{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.opt button{flex:1;border:0;background:var(--surface);padding:10px 6px;min-height:44px;font-weight:500}
+.opt button+button{border-left:1px solid var(--line)}
+.opt button[aria-pressed="true"]{background:var(--ink);color:var(--surface)}
+.in{border:1px solid var(--line);background:var(--stage);border-radius:8px;padding:10px 12px;min-height:44px;font-size:16px;width:100%;min-width:0}
+.trio{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.quick{display:flex;flex-wrap:wrap;gap:6px}
+.quick button{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:6px 12px;font-size:13px;min-height:34px}
+.sore-row{display:flex;align-items:center;justify-content:space-between;gap:12px;border:1px solid var(--line);border-radius:8px;padding:8px 12px;min-height:52px}
+.sore-row b{display:block;font-weight:600}
+.sore-row small{color:var(--muted)}
+.switch{width:52px;height:32px;border-radius:99px;border:0;background:var(--line);padding:3px;flex:none;transition:background-color .2s}
+.switch i{display:block;width:26px;height:26px;border-radius:50%;background:var(--surface);box-shadow:0 1px 3px rgba(0,0,0,.3);transition:transform .2s}
+.switch[aria-checked="true"]{background:var(--sore)}
+.switch[aria-checked="true"] i{transform:translateX(20px)}
+.hist{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px;font-size:13.5px}
+.hist li{display:flex;gap:10px;align-items:baseline;justify-content:space-between;border-bottom:1px solid var(--line);padding:6px 0}
+.hist time{color:var(--muted);font-variant-numeric:tabular-nums;flex:none}
+.hist .x{border:0;background:none;color:var(--muted);padding:2px 6px;font-size:13px;text-decoration:underline}
+.sheet-h{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.saved{margin:0;font-size:13.5px;font-weight:600;color:var(--ready);min-height:1.3em}
+.saved:empty{display:none}
+.lanes{display:grid;gap:5px;margin:0}
+.lane{display:grid;grid-template-columns:42px minmax(0,1fr) 78px;align-items:center;gap:8px;font-size:13px}
+.lane>b{font-weight:600}
+.cells{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.cell{height:18px;border-radius:4px;background:var(--stage);border:1px solid var(--line)}
+.cell.on{background:var(--ink);border-color:var(--ink)}
+.cell.now{box-shadow:0 0 0 1.5px var(--accent)}
+.lane .st{display:flex;align-items:center;gap:6px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.lane.axis{font-size:11px;color:var(--muted)}
+.lane.axis div{display:flex;justify-content:space-between}
+.badge{display:inline-block;min-width:30px;text-align:center;margin-right:8px;padding:1px 5px;border:1px solid var(--ink);border-radius:4px;font-size:11px;font-weight:600}
+.acts{display:flex;gap:10px}
+.copybox{width:100%;height:160px;border:1px solid var(--line);background:var(--stage);border-radius:8px;padding:10px;font:12px/1.4 ui-monospace,Menlo,monospace;color:inherit}
+.acts .primary{flex:1}
+.ghost{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:10px 18px;min-height:44px;font-weight:500}
+</style>
+
+</head>
+<body>
+<header class="top gut">
+  <h1>Body map</h1>
+  <div class="seg" role="group" aria-label="View">
+    <button type="button" id="v-front" aria-pressed="true">Front</button>
+    <button type="button" id="v-back" aria-pressed="false">Back</button>
+  </div>
+</header>
+<div class="note gut">
+  <span id="note-text">Saved on this device only.</span>
+  <span style="display:flex;gap:14px;flex:none">
+    <button class="link" type="button" id="copyz" hidden>Copy zones</button>
+    <button class="link" type="button" id="adj" aria-pressed="false">Adjust zones</button>
+  </span>
+</div>
+
+<div class="main">
+  <div class="col-a">
+   <div class="row">
+    <div class="stage">
+      <svg id="map" viewBox="0 0 768 1376" role="img" aria-label="Sketch of the body with tappable muscles">
+        <defs>
+          <pattern id="hatch" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <line class="hatch-line" x1="0" y1="0" x2="0" y2="9"/>
+          </pattern>
+          <mask id="m-front" maskUnits="userSpaceOnUse" x="0" y="0" width="768" height="1376"><image href="sketch-front.jpg" width="768" height="1376"/></mask>
+          <mask id="m-back" maskUnits="userSpaceOnUse" x="0" y="0" width="768" height="1376"><image href="sketch-back.jpg" width="768" height="1376"/></mask>
+        </defs>
+        <g class="view" data-view="front"><g class="shapes"></g><rect class="lines" width="768" height="1376" mask="url(#m-front)"/><g class="over"></g></g>
+        <g class="view" data-view="back" data-off><g class="shapes"></g><rect class="lines" width="768" height="1376" mask="url(#m-back)"/><g class="over"></g></g>
+      </svg>
+      <ul class="key" aria-label="What the colours mean">
+        <li><i class="sw s-recent"></i><span><b>Fresh</b> trained today, let it rest</span></li>
+        <li><i class="sw s-fading"></i><span><b>Recovering</b> 1 to 2 days ago</span></li>
+        <li><i class="sw s-ready"></i><span><b>Ready</b> 3 to 6 days ago</span></li>
+        <li><i class="sw s-neglect"></i><span><b>Neglected</b> 7 days or more</span></li>
+        <li><i class="sw sore"></i><span><b>Sore</b></span></li>
+      </ul>
+      <span class="side-tag a" id="tag-a">Your right</span><span class="side-tag b" id="tag-b">Your left</span>
+    </div>
+    <nav class="chips" id="chips" aria-label="Muscle groups"></nav>
+   </div>
+    <div class="bar gut" data-bar></div>
+  </div>
+  <aside class="side">
+    <div class="bar" data-bar></div>
+    <nav class="list" id="list" aria-label="Muscle groups"></nav>
+  </aside>
+</div>
+<div id="modal"></div>
+<div class="toast" id="toast" role="status"><i></i><span></span></div>
+
+<script>
+"use strict";
+const W=768,H=1376,NEGLECT_DAYS=7,FRESH_DAYS=1,READY_DAYS=3;   // today is fresh, days 1 to 2 recovering, days 3 to 6 ready, day 7 on neglected
+
+/* The muscle list. This is the only place names and shapes are defined.
+   Shapes are traced on the 768 x 1376 sketches. L and R are the body's own left and right; C has no side. */
+const GROUPS=[
+ {id:'neck',name:'Neck',front:{C:[[345,232],[398,225],[408,262],[372,290],[338,268]]},back:{C:[[372,215],[430,215],[432,262],[398,275],[368,262]]}},
+ {id:'traps',name:'Traps',front:{R:[[338,262],[300,285],[275,292],[330,292],[362,290]],L:[[408,255],[450,275],[480,280],[420,290],[385,288]]},
+   back:{L:[[368,262],[398,262],[395,430],[385,430],[350,330],[290,292]],R:[[398,262],[432,262],[490,290],[440,330],[400,430],[395,430]]}},
+ {id:'frontdelts',name:'Front delts',front:{R:[[285,300],[262,292],[252,330],[256,372],[270,350]],L:[[470,280],[505,283],[518,335],[512,385],[495,340],[478,300]]}},
+ {id:'sidedelts',name:'Side delts',front:{R:[[262,292],[240,315],[232,360],[248,385],[256,372],[252,330]],L:[[505,283],[520,285],[550,320],[552,375],[520,390],[512,385],[518,335]]},
+   back:{L:[[230,300],[250,296],[240,335],[240,380],[215,385],[212,335]],R:[[522,296],[540,300],[562,350],[545,385],[528,375],[532,340]]}},
+ {id:'reardelts',name:'Rear delts',back:{L:[[250,296],[288,290],[300,330],[262,375],[240,380],[240,335]],R:[[490,290],[522,296],[532,340],[528,375],[505,360],[480,320]]}},
+ {id:'chest',name:'Chest',front:{R:[[290,300],[362,298],[364,385],[330,402],[285,395],[268,355]],L:[[368,298],[465,295],[492,345],[480,395],[420,405],[368,388]]}},
+ {id:'biceps',name:'Biceps',front:{R:[[240,385],[268,360],[280,420],[262,475],[222,470]],L:[[500,395],[550,385],[580,440],[580,520],[535,525],[510,470]]}},
+ {id:'triceps',name:'Triceps',back:{L:[[212,388],[262,378],[268,440],[255,500],[205,495],[200,430]],R:[[505,362],[545,388],[562,440],[555,495],[520,490],[500,430]]}},
+ {id:'forearms',name:'Forearms',front:{R:[[218,478],[262,482],[240,580],[215,662],[185,655],[195,560]],L:[[535,530],[585,525],[600,600],[560,680],[520,672],[530,600]]},
+   back:{L:[[205,500],[255,503],[262,560],[250,650],[222,655],[205,580]],R:[[520,492],[558,497],[590,560],[598,650],[565,660],[535,580]]}},
+ {id:'abs',name:'Abs',front:{C:[[322,408],[400,410],[405,480],[398,560],[360,600],[315,555],[310,470]]}},
+ {id:'obliques',name:'Obliques',front:{R:[[285,400],[320,410],[308,480],[312,555],[288,570],[280,480]],L:[[405,412],[478,400],[470,470],[455,560],[402,560],[408,480]]}},
+ {id:'upperback',name:'Inner rhomboids',back:{L:[[300,335],[350,335],[385,430],[330,420],[275,385]],R:[[442,332],[482,325],[500,375],[460,420],[402,430]]}},
+ {id:'rotatorcuff',name:'Rotator cuff',back:{L:[[285,310],[330,318],[345,360],[322,392],[282,380],[270,345]],R:[[420,312],[465,305],[482,345],[470,380],[430,388],[412,350]]}},
+ {id:'lats',name:'Lats',back:{L:[[272,390],[330,422],[385,435],[385,520],[340,560],[300,500]],R:[[402,435],[460,422],[498,380],[492,470],[455,555],[402,520]]}},
+ {id:'lowerback',name:'Lower back',back:{C:[[345,560],[385,522],[402,522],[452,558],[445,615],[395,640],[340,612]]}},
+ {id:'glutes',name:'Glutes',back:{L:[[305,625],[395,640],[395,740],[350,770],[300,750],[290,680]],R:[[398,640],[450,618],[495,660],[500,730],[460,770],[398,745]]}},
+ {id:'hipflexors',name:'Hip flexors',front:{R:[[288,575],[315,560],[340,640],[330,670],[285,640]],L:[[400,565],[455,565],[450,625],[395,680],[380,650]]}},
+ {id:'quads',name:'Quads',front:{R:[[262,650],[330,675],[352,720],[346,860],[320,905],[275,890],[255,780]],L:[[406,700],[455,630],[500,700],[510,800],[495,900],[440,910],[406,840]]}},
+ {id:'adductors',name:'Adductors',front:{R:[[340,690],[372,705],[376,790],[358,850],[352,760]],L:[[378,700],[402,690],[404,800],[392,850],[384,780]]}},
+ {id:'hamstrings',name:'Hamstrings',back:{L:[[262,790],[300,755],[375,775],[360,880],[330,960],[270,950],[250,860]],R:[[400,770],[460,775],[500,740],[505,850],[490,950],[430,955],[410,860]]}},
+ {id:'calves',name:'Calves',back:{L:[[225,985],[300,975],[320,1050],[300,1150],[250,1160],[215,1080]],R:[[425,975],[480,970],[492,1050],[480,1140],[445,1150],[420,1060]]}},
+ {id:'shins',name:'Shins',front:{R:[[300,960],[345,950],[355,1050],[345,1190],[320,1195],[300,1080]],L:[[450,960],[500,950],[520,1050],[515,1190],[490,1195],[465,1080]]}}
+];
+/* Zones adjusted by hand, pasted 29 Nov 2026, pasted from Copy zones. They replace the first tracing above. */
+const BAKED={"neck":{"front":{"C":[[341,233],[381,216],[416,185],[405,240],[361,294],[339,279]]},"back":{"C":[[369,196],[397,204],[421,199],[427,232],[436,258],[391,240],[350,246],[365,226]]}},"traps":{"front":{"R":[[338,246],[315,263],[290,278],[348,286],[363,293]],"L":[[425,221],[462,245],[494,263],[430,273],[385,278],[366,292]]},"back":{"L":[[349,240],[380,194],[391,195],[375,267],[360,343],[358,427],[322,375],[325,308],[266,287],[297,264]],"R":[[404,195],[428,243],[470,266],[498,288],[464,291],[420,306],[406,371],[373,429],[364,343]]}},"frontdelts":{"front":{"R":[[299,278],[283,282],[265,291],[249,329],[257,367],[267,322],[286,299]],"L":[[455,274],[475,268],[505,292],[522,328],[518,367],[486,349],[471,314]]}},"sidedelts":{"front":{"R":[[264,292],[240,315],[232,360],[243,400],[256,372],[252,330]],"L":[[478,269],[506,266],[536,277],[559,320],[551,385],[541,382],[520,367],[522,323],[507,292]]},"back":{"L":[[239,302],[271,281],[243,315],[245,349],[223,369],[225,335]],"R":[[499,286],[535,301],[553,346],[545,385],[528,375],[532,340]]}},"reardelts":{"back":{"L":[[257,286],[280,282],[291,296],[278,319],[266,337],[240,354],[240,335],[240,310]],"R":[[457,299],[483,290],[511,300],[528,340],[528,375],[505,360],[476,353],[455,321]]}},"chest":{"front":{"R":[[295,285],[326,286],[355,289],[347,323],[342,369],[321,398],[283,413],[265,397],[256,363],[268,321]],"L":[[369,286],[448,273],[482,339],[477,366],[420,405],[358,395],[345,373],[353,322]]}},"biceps":{"front":{"R":[[236,411],[260,378],[278,418],[272,439],[279,473],[248,513],[232,477]],"L":[[497,358],[522,372],[549,389],[567,427],[552,476],[545,501],[517,467],[488,389]]}},"triceps":{"back":{"L":[[212,388],[249,353],[250,401],[262,440],[252,470],[236,498],[218,515],[202,505],[206,421]],"R":[[505,362],[545,388],[566,439],[563,512],[548,522],[525,520],[517,467],[491,438]]}},"forearms":{"front":{"R":[[230,468],[255,515],[275,547],[265,579],[215,662],[185,655],[199,594],[206,530]],"L":[[531,539],[552,489],[585,461],[598,510],[598,571],[567,684],[529,670],[538,620]]},"back":{"L":[[194,527],[225,512],[251,483],[260,559],[250,598],[259,648],[222,655],[217,612]],"R":[[519,516],[553,530],[567,490],[584,525],[592,616],[596,667],[566,663],[514,542]]}},"abs":{"front":{"C":[[321,429],[339,427],[386,444],[401,477],[391,527],[384,573],[363,636],[321,633],[301,566],[305,530],[296,456]]}},"obliques":{"front":{"R":[[281,458],[297,472],[301,492],[306,528],[296,558],[317,631],[276,561],[281,530],[289,496],[281,477]],"L":[[466,455],[478,481],[465,502],[467,557],[409,586],[394,621],[368,628],[396,528]]}},"upperback":{"back":{"L":[[300,335],[350,335],[360,432],[330,420],[275,385]],"R":[[374,337],[446,316],[474,359],[417,381],[390,417],[367,431]]}},"lats":{"back":{"L":[[257,384],[288,405],[324,384],[358,431],[344,500],[328,522],[300,500]],"R":[[379,421],[407,376],[430,407],[477,404],[499,368],[485,414],[489,454],[455,519],[403,501],[391,466]]}},"lowerback":{"back":{"C":[[345,560],[371,501],[382,501],[435,545],[404,572],[379,603],[352,574]]}},"glutes":{"back":{"L":[[323,556],[378,605],[381,689],[356,707],[319,707],[298,677],[297,605]],"R":[[381,603],[438,545],[475,558],[489,634],[485,683],[461,721],[443,715],[387,690],[383,646]]}},"hipflexors":{"front":{"R":[[294,604],[310,622],[315,652],[328,703],[292,649]],"L":[[395,617],[419,601],[417,642],[392,701],[380,650]]}},"quads":{"front":{"R":[[270,657],[287,600],[335,718],[355,764],[372,892],[342,929],[286,899],[265,864],[254,771]],"L":[[369,682],[424,601],[500,700],[507,769],[505,844],[500,874],[488,909],[456,883],[438,931],[408,889],[402,838],[377,758]]}},"adductors":{"front":{"R":[[332,702],[348,713],[367,718],[385,793],[372,876],[352,760]],"L":[[373,718],[404,685],[404,800],[404,848],[384,780]]}},"hamstrings":{"back":{"L":[[281,786],[312,708],[344,717],[353,775],[344,814],[326,855],[302,904],[279,899],[271,871]],"R":[[397,770],[416,732],[440,717],[465,716],[477,762],[470,825],[455,879],[458,919],[425,916],[410,860]]}},"calves":{"back":{"L":[[267,895],[300,906],[307,956],[302,1004],[274,1041],[246,1113],[240,1173],[215,1167],[229,1107],[220,1037],[222,970],[236,927]],"R":[[423,917],[466,920],[477,987],[459,1059],[425,1131],[414,1186],[401,1185],[404,1074],[389,1027]]}},"shins":{"front":{"R":[[300,975],[323,1025],[340,1001],[341,1051],[336,1082],[352,1207],[342,1228],[319,1201],[315,1133],[300,1080],[297,1019]],"L":[[455,992],[479,1034],[494,976],[518,1025],[524,1131],[514,1214],[507,1228],[494,1218],[487,1150],[457,1062]]}}};
+GROUPS.forEach(g=>{for(const v of ['front','back'])if(g[v]&&BAKED[g.id]&&BAKED[g.id][v])for(const sd in g[v])if(BAKED[g.id][v][sd])g[v][sd]=BAKED[g.id][v][sd];});
+GROUPS.forEach(g=>{g.sided=!((g.front||g.back).C);});
+/* Zones you adjust by hand are kept in this browser and laid over the traced ones. */
+const ZKEY='bodymap-zones-v1';
+const zonesOf=list=>Object.fromEntries(list.map(g=>[g.id,Object.fromEntries(['front','back'].filter(v=>g[v]).map(v=>[v,g[v]]))]));
+const ORIG=JSON.parse(JSON.stringify(zonesOf(GROUPS)));
+try{const z=JSON.parse(localStorage.getItem(ZKEY));
+  if(z)GROUPS.forEach(g=>{for(const v of ['front','back'])if(g[v]&&z[g.id]&&z[g.id][v])for(const s in g[v])if(Array.isArray(z[g.id][v][s])&&z[g.id][v][s].length>2)g[v][s]=z[g.id][v][s];});
+}catch(e){}
+const saveZones=()=>{try{localStorage.setItem(ZKEY,JSON.stringify(zonesOf(GROUPS)));}catch(e){}};
+const byId=Object.fromEntries(GROUPS.map(g=>[g.id,g]));
+
+/* Dates */
+const iso=d=>{const z=new Date(d.getTime()-d.getTimezoneOffset()*6e4);return z.toISOString().slice(0,10);};
+const today=()=>iso(new Date());
+const ago=n=>{const d=new Date();d.setDate(d.getDate()-n);return iso(d);};
+const daysSince=s=>Math.round((new Date(today()+'T00:00')-new Date(s+'T00:00'))/864e5);
+const dayLabel=n=>n===0?'today':n===1?'yesterday':n+' days ago';
+const short=n=>n==null?'–':n===0?'today':n+'d';
+
+/* State. Kept in this browser on this device only. */
+const KEY='bodytracker-v1';
+let state;
+try{state=JSON.parse(localStorage.getItem(KEY));}catch(e){}
+if(!state||!Array.isArray(state.logs))state={logs:[],sore:{}};
+if(!state.sore)state.sore={};
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(state));}catch(e){}};
+
+function lastDays(group,side){           // days since this side was last trained, or null
+  let best=null;
+  for(const l of state.logs){
+    if(l.group!==group)continue;
+    if(side!=='C'&&l.side!=='B'&&l.side!==side)continue;
+    const n=daysSince(l.date);if(best==null||n<best)best=n;
+  }
+  return best;
+}
+const statusOf=n=>n==null||n>=NEGLECT_DAYS?'s-neglect':n<FRESH_DAYS?'s-recent':n<READY_DAYS?'s-fading':'s-ready';
+const sidesOf=g=>g.sided?['L','R']:['C'];
+const isSore=(g,s)=>!!state.sore[g+':'+s];
+function summary(g){                     // the less recently trained side decides the group's dot
+  const d=sidesOf(g).map(s=>lastDays(g.id,s));
+  const worst=d.some(x=>x==null)?null:Math.max(...d);
+  return {d,worst,cls:statusOf(worst),sore:sidesOf(g).some(s=>isSore(g.id,s))};
+}
+
+/* Drawing */
+const svg=document.getElementById('map'),NS='http://www.w3.org/2000/svg';
+const el=(n,a)=>{const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);return e;};
+let view='front',sel=null,outlines=false,editing=false,selPt=null;
+
+function draw(){
+  svg.classList.toggle('has-sel',!!sel);
+  document.body.classList.toggle('zoomed',!!sel);
+  for(const v of ['front','back']){
+    const layer=svg.querySelector(`[data-view="${v}"]`);
+    const shapes=layer.querySelector('.shapes'),over=layer.querySelector('.over');
+    shapes.textContent='';over.textContent='';
+    for(const g of GROUPS){
+      if(!g[v])continue;
+      for(const side in g[v]){
+        const pts=g[v][side].map(p=>p.join(',')).join(' ');
+        const on=sel===g.id;
+        const p=el('polygon',{points:pts,class:'shape '+statusOf(lastDays(g.id,side))+(on?' sel':'')});
+        p.addEventListener('click',()=>{ if(sel!==g.id)select(g.id); else if(!editing)openLog(g.id); });
+        shapes.append(p);
+        if(isSore(g.id,side))shapes.append(el('polygon',{points:pts,class:'hatch'+(on?' sel':''),fill:'url(#hatch)'}));
+        if(on)over.append(el('polygon',{points:pts,class:'ring'}));
+        else if(outlines)over.append(el('polygon',{points:pts,class:'outline'}));
+        if(editing&&on&&v===view)handles(over,g,v,side);
+        if(outlines&&!sel){
+          const c=g[v][side].reduce((a,q)=>[a[0]+q[0]/g[v][side].length,a[1]+q[1]/g[v][side].length],[0,0]);
+          const t=el('text',{x:c[0],y:c[1]+4,class:'tag'});t.textContent=g.name+(side==='C'?'':' '+side);over.append(t);
+        }
+      }
+    }
+  }
+  drawNames();drawBar();
+}
+
+/* Adjust mode: a dot on every corner, a small dot between corners to add one */
+function handles(over,g,v,side){
+  const r=rectFor(g.id),k=Math.max(r[2]/(svg.clientWidth||1),r[3]/(svg.clientHeight||1)),P=g[v][side];
+  P.forEach((p,i)=>{
+    const q=P[(i+1)%P.length],m=[(p[0]+q[0])/2,(p[1]+q[1])/2];
+    over.append(el('circle',{cx:m[0],cy:m[1],r:4*k,class:'h-mid'}));
+    const mh=el('circle',{cx:m[0],cy:m[1],r:11*k,class:'h-hit'});
+    mh.addEventListener('pointerdown',e=>{P.splice(i+1,0,[Math.round(m[0]),Math.round(m[1])]);drag(e,g,v,side,i+1,true);});
+    over.append(mh);
+  });
+  P.forEach((p,i)=>{
+    const on=selPt&&selPt.v===v&&selPt.side===side&&selPt.i===i;
+    over.append(el('circle',{cx:p[0],cy:p[1],r:7*k,class:'h-dot'+(on?' on':'')}));
+    const h=el('circle',{cx:p[0],cy:p[1],r:15*k,class:'h-hit'});
+    h.addEventListener('pointerdown',e=>drag(e,g,v,side,i,false));
+    over.append(h);
+  });
+}
+function drag(e,g,v,side,i,isNew){
+  e.preventDefault();
+  const P=g[v][side],sx=e.clientX,sy=e.clientY;let moved=isNew;
+  const at=ev=>{const m=svg.getScreenCTM().inverse();const p=new DOMPoint(ev.clientX,ev.clientY).matrixTransform(m);
+    return [Math.round(Math.min(W,Math.max(0,p.x))),Math.round(Math.min(H,Math.max(0,p.y)))];};
+  const move=ev=>{if(!moved&&Math.hypot(ev.clientX-sx,ev.clientY-sy)<4)return;moved=true;P[i]=at(ev);selPt={v,side,i};draw();};
+  const up=()=>{removeEventListener('pointermove',move);removeEventListener('pointerup',up);removeEventListener('pointercancel',up);
+    if(!moved)selPt=(selPt&&selPt.v===v&&selPt.side===side&&selPt.i===i)?null:{v,side,i};
+    saveZones();draw();};
+  addEventListener('pointermove',move);addEventListener('pointerup',up);addEventListener('pointercancel',up);
+  if(isNew){selPt={v,side,i};draw();}
+}
+
+function chip(g){
+  const b=document.createElement('button');b.type='button';b.className='chip';
+  if(!g){b.textContent='Whole body';b.setAttribute('aria-pressed',String(!sel));b.onclick=()=>select(null);return b;}
+  const s=summary(g);
+  b.setAttribute('aria-pressed',String(sel===g.id));
+  b.innerHTML=`<i class="dot ${s.cls}${s.sore?' is-sore':''}"></i><span></span><small></small>`;
+  b.children[1].textContent=g.name;b.children[2].textContent=short(s.worst);
+  b.setAttribute('aria-label',`${g.name}, last trained ${s.worst==null?'never':dayLabel(s.worst)}${s.sore?', sore':''}`);
+  b.onclick=()=>select(sel===g.id?null:g.id);
+  return b;
+}
+const nameBoxes=['chips','list'].map(id=>{const box=document.getElementById(id);box.append(chip(null),...GROUPS.map(chip));return box;});
+function drawNames(){
+  for(const box of nameBoxes){
+    [...box.children].forEach((b,i)=>{
+      if(!i){b.setAttribute('aria-pressed',String(!sel));return;}
+      const g=GROUPS[i-1],s=summary(g);
+      b.setAttribute('aria-pressed',String(sel===g.id));
+      b.children[0].className='dot '+s.cls+(s.sore?' is-sore':'');
+      b.children[2].textContent=short(s.worst);
+      b.setAttribute('aria-label',`${g.name}, last trained ${s.worst==null?'never':dayLabel(s.worst)}${s.sore?', sore':''}`);
+    });
+  }
+}
+/* Rows fade in as they scroll into view, only when the list is taller than its space */
+(function(){const box=document.getElementById('chips');if(!('IntersectionObserver' in window))return;
+  const io=new IntersectionObserver(es=>es.forEach(e=>e.target.classList.toggle('in',e.isIntersecting)),{root:box,threshold:.6});
+  [...box.children].forEach(c=>io.observe(c));
+  const check=()=>box.classList.toggle('reveal',box.scrollHeight>box.clientHeight+2);
+  addEventListener('resize',check);setTimeout(check,50);})();
+const LEGEND=`<p class="hint">Tap a muscle name to zoom in. Tap the muscle to log it. Tap outside it to zoom back out.</p>`;
+function drawBar(){
+  document.querySelectorAll('[data-bar]').forEach(bar=>{
+    if(editing){
+      const P=sel&&selPt&&byId[sel][selPt.v]&&byId[sel][selPt.v][selPt.side];
+      bar.innerHTML=`<div class="bar-t"><b></b><span></span></div><div class="bar-acts">${P&&P.length>3?'<button class="ghost" type="button" data-a="del">Delete corner</button>':''}${sel?'<button class="ghost" type="button" data-a="reset">Reset</button>':''}<button class="primary" type="button" data-a="done">Done</button></div>`;
+      bar.querySelector('b').textContent=sel?'Adjusting '+byId[sel].name:'Adjust zones';
+      bar.querySelector('span').textContent=sel?'Drag dots to move them. Small dots add a corner.':'Pick a muscle from the list, then drag its dots.';
+      bar.querySelectorAll('button').forEach(b=>b.onclick=()=>{
+        if(b.dataset.a==='del'){P.splice(selPt.i,1);selPt=null;saveZones();draw();}
+        else if(b.dataset.a==='reset'){const g=byId[sel];for(const v in ORIG[sel])g[v]=JSON.parse(JSON.stringify(ORIG[sel][v]));selPt=null;saveZones();draw();}
+        else setEditing(false);});
+      return;
+    }
+    if(!sel){bar.innerHTML=LEGEND;return;}
+    const g=byId[sel],s=summary(g);
+    const part=(side,i)=>(g.sided?(side==='L'?'Left ':'Right '):'Last trained ')+(s.d[i]==null?'not logged':dayLabel(s.d[i]))+(isSore(g.id,side)?', sore':'');
+    bar.innerHTML=`<div class="bar-t"><b></b><span></span></div><button class="primary" type="button">Log</button>`;
+    bar.querySelector('b').textContent=g.name;
+    bar.querySelector('span').textContent=sidesOf(g).map(part).join(' · ');
+    bar.querySelector('button').onclick=()=>openLog(g.id);
+  });
+}
+
+/* Camera: the SVG viewBox eased from one rectangle to another */
+let current=[0,0,W,H],raf=0;
+function flyTo(target){
+  const from=current.slice(),start=performance.now();
+  cancelAnimationFrame(raf);
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches){current=target.slice();svg.setAttribute('viewBox',current.join(' '));return;}
+  const step=now=>{
+    const p=Math.min((now-start)/700,1);
+    const e=p<.5?4*p*p*p:1-Math.pow(-2*p+2,3)/2;
+    current=from.map((v,i)=>v+(target[i]-v)*e);
+    svg.setAttribute('viewBox',current.join(' '));
+    if(p<1)raf=requestAnimationFrame(step);
+  };
+  raf=requestAnimationFrame(step);
+}
+function rectFor(id){
+  if(!id)return [0,0,W,H];
+  const pts=Object.values(byId[id][view]).flat();
+  let x0=Math.min(...pts.map(p=>p[0])),x1=Math.max(...pts.map(p=>p[0])),y0=Math.min(...pts.map(p=>p[1])),y1=Math.max(...pts.map(p=>p[1]));
+  const pad=Math.max(x1-x0,y1-y0)*.22;x0-=pad;x1+=pad;y0-=pad;y1+=pad;
+  const r=svg.clientWidth/svg.clientHeight||.6;let w=x1-x0,h=y1-y0;   // match the stage's shape so nothing letterboxes
+  if(w/h<r){const nw=h*r;x0-=(nw-w)/2;w=nw;}else{const nh=w/r;y0-=(nh-h)/2;h=nh;}
+  return [x0,y0,w,h];
+}
+function setView(v){
+  view=v;
+  svg.querySelectorAll('.view').forEach(l=>l.toggleAttribute('data-off',l.dataset.view!==v));
+  document.getElementById('v-front').setAttribute('aria-pressed',String(v==='front'));
+  document.getElementById('v-back').setAttribute('aria-pressed',String(v==='back'));
+  document.getElementById('tag-a').textContent=v==='front'?'Your right':'Your left';
+  document.getElementById('tag-b').textContent=v==='front'?'Your left':'Your right';
+}
+function select(id){
+  sel=id;selPt=null;
+  let wait=0;
+  if(id&&!byId[id][view]){setView(view==='front'?'back':'front');wait=200;}   // switch side first, then zoom
+  draw();
+  setTimeout(()=>flyTo(rectFor(id)),wait);
+  const active=document.querySelector('#chips [aria-pressed="true"]');
+  if(active&&active.scrollIntoView)active.scrollIntoView({block:'nearest',behavior:'smooth'});
+}
+document.getElementById('v-front').onclick=()=>{setView('front');selPt=null;if(sel&&!byId[sel].front)sel=null;draw();flyTo(rectFor(sel));};
+document.getElementById('v-back').onclick=()=>{setView('back');selPt=null;if(sel&&!byId[sel].back)sel=null;draw();flyTo(rectFor(sel));};
+addEventListener('resize',()=>{current=rectFor(sel);svg.setAttribute('viewBox',current.join(' '));});
+
+/* Log dialogue */
+svg.addEventListener('click',e=>{if(editing||!sel||e.target.classList.contains('shape'))return;select(null);});
+const modal=document.getElementById('modal');
+/* Bottom sheet: rises from the edge, sinks back before it is removed */
+let closeT=0,toastT=0;
+function showModal(){clearTimeout(closeT);modal.classList.remove('open');void modal.offsetWidth;modal.classList.add('open');}
+function hideModal(){modal.classList.remove('open');clearTimeout(closeT);closeT=setTimeout(()=>{modal.textContent='';},420);}
+/* Toast: slides down, stays 2.2 seconds; a second one resets the timer instead of stacking */
+function toast(msg){const t=document.getElementById('toast');t.lastElementChild.textContent=msg;t.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('show'),2200);}
+function openLog(id){
+  const g=byId[id];let side='B',when=0;
+  const sore={L:isSore(id,'L'),R:isSore(id,'R'),C:isSore(id,'C')};
+  const past=[...new Set(state.logs.filter(l=>l.group===id&&l.exercise).map(l=>l.exercise))].slice(0,4);
+  modal.innerHTML=`
+  <button class="scrim" type="button" aria-label="Close"></button>
+  <form class="sheet" role="dialog" aria-modal="true" aria-labelledby="lg-t" novalidate>
+    <div class="sheet-h"><div><h2 id="lg-t"></h2><p class="sub" id="lg-s"></p></div><button class="ghost" type="button" id="lg-close">Close</button></div>
+    <div class="lanes" id="lg-lanes" role="img" aria-label="Training days in the last 7 days"></div>
+    ${g.sided?`<div class="field"><span>Side</span><div class="opt" id="lg-side"><button type="button" data-v="L">Left</button><button type="button" data-v="B">Both</button><button type="button" data-v="R">Right</button></div></div>`:''}
+    <div class="field"><span>When</span><div class="opt" id="lg-when"><button type="button" data-v="0">Today</button><button type="button" data-v="1">Yesterday</button><button type="button" data-v="2">2 days ago</button></div></div>
+    <div class="field"><label class="lab" for="lg-ex">How you trained it</label>
+      <input class="in" id="lg-ex" type="text" placeholder="Exercise or activity, optional" autocomplete="off" enterkeyhint="done">
+      <div class="quick" id="lg-past"></div></div>
+    <div class="trio">
+      <div class="field"><label class="lab" for="lg-sets">Sets</label><input class="in" id="lg-sets" type="number" inputmode="numeric" min="0"></div>
+      <div class="field"><label class="lab" for="lg-reps">Reps</label><input class="in" id="lg-reps" type="number" inputmode="numeric" min="0"></div>
+      <div class="field"><label class="lab" for="lg-kg">Weight kg</label><input class="in" id="lg-kg" type="number" inputmode="decimal" min="0" step="0.5"></div>
+    </div>
+    <div class="sore-row"><div><b>Sore</b><small id="lg-sore-t"></small></div><button class="switch" type="button" role="switch" id="lg-sore" aria-label="Sore"><i></i></button></div>
+    <div class="acts"><button class="ghost" type="button" id="lg-sore-only">Save soreness only</button><button class="primary" type="submit">Save training</button></div>
+    <div class="field"><span>Entries</span><ul class="hist" id="lg-hist"></ul></div>
+  </form>`;
+  showModal();
+  const $=q=>modal.querySelector(q);
+  $('#lg-t').textContent=g.name;
+  const sub=()=>{const s=summary(g);$('#lg-s').textContent=sidesOf(g).map((sd,i)=>(g.sided?(sd==='L'?'Left ':'Right '):'Last trained ')+(s.d[i]==null?'not logged':dayLabel(s.d[i]))).join(' · ');};sub();
+  const press=(box,v)=>box&&box.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===String(v))));
+  const sides=()=>!g.sided?['C']:side==='B'?['L','R']:[side];
+  const soreBtn=$('#lg-sore');
+  const syncSore=()=>{const on=sides().every(x=>sore[x]);soreBtn.setAttribute('aria-checked',String(on));
+    $('#lg-sore-t').textContent=g.sided?(side==='B'?'Applies to both sides':side==='L'?'Applies to the left side':'Applies to the right side'):'Stays on until you switch it off';};
+  press($('#lg-side'),side);press($('#lg-when'),when);syncSore();
+  if(g.sided)$('#lg-side').onclick=e=>{const b=e.target.closest('button');if(!b)return;side=b.dataset.v;press($('#lg-side'),side);syncSore();};
+  $('#lg-when').onclick=e=>{const b=e.target.closest('button');if(!b)return;when=+b.dataset.v;press($('#lg-when'),when);};
+  soreBtn.onclick=()=>{const on=soreBtn.getAttribute('aria-checked')!=='true';sides().forEach(x=>sore[x]=on);syncSore();};
+  past.forEach(name=>{const b=document.createElement('button');b.type='button';b.textContent=name;b.onclick=()=>{$('#lg-ex').value=name;};$('#lg-past').append(b);});
+  const WORD={'s-recent':'fresh','s-fading':'recovering','s-ready':'ready','s-neglect':'neglected'};
+  const lanes=()=>{const box=$('#lg-lanes');box.textContent='';
+    for(const sd of sidesOf(g)){
+      const days=new Set(state.logs.filter(l=>l.group===id&&(sd==='C'||l.side==='B'||l.side===sd)).map(l=>daysSince(l.date)));
+      const n=lastDays(id,sd),row=document.createElement('div');row.className='lane';
+      let cells='';for(let d=6;d>=0;d--)cells+=`<i class="cell${days.has(d)?' on':''}${d===0?' now':''}"></i>`;
+      row.innerHTML=`<b></b><div class="cells">${cells}</div><span class="st"><i class="dot ${statusOf(n)}"></i><span></span></span>`;
+      row.querySelector('b').textContent=sd==='L'?'Left':sd==='R'?'Right':'Days';
+      row.querySelector('.st span').textContent=WORD[statusOf(n)];
+      box.append(row);
+    }
+    const ax=document.createElement('div');ax.className='lane axis';ax.innerHTML='<span></span><div><span>6 days ago</span><span>today</span></div><span></span>';box.append(ax);};
+  const hist=()=>{lanes();const ul=$('#lg-hist');ul.textContent='';
+    const rows=state.logs.filter(l=>l.group===id).sort((a,b)=>a.date<b.date?1:-1).slice(0,4);
+    if(!rows.length){ul.innerHTML='<li><span>No entries yet.</span></li>';return;}
+    rows.forEach(l=>{const li=document.createElement('li');
+      const detail=[l.exercise||'Trained',l.sets?l.sets+(l.reps?' x '+l.reps:' sets'):'',l.weight?l.weight+' kg':''].filter(Boolean).join(', ');
+      li.innerHTML='<span></span><span style="display:flex;gap:6px;align-items:baseline"><time></time><button class="x" type="button">Delete</button></span>';
+      li.querySelector('span').textContent=detail;
+      if(g.sided){const bd=document.createElement('b');bd.className='badge';bd.textContent=l.side==='L'?'L':l.side==='R'?'R':'L+R';li.querySelector('span').prepend(bd);}li.querySelector('time').textContent=dayLabel(daysSince(l.date));
+      li.querySelector('.x').onclick=()=>{state.logs=state.logs.filter(q=>q.id!==l.id);save();hist();draw();};
+      ul.append(li);});};
+  hist();
+  const close=hideModal;
+  const commitSore=()=>{for(const x of (g.sided?['L','R']:['C'])){if(sore[x])state.sore[id+':'+x]=true;else delete state.sore[id+':'+x];}};
+  $('.scrim').onclick=$('#lg-close').onclick=close;
+  const stay=msg=>{save();draw();sub();hist();toast(msg);};
+  $('#lg-sore-only').onclick=()=>{commitSore();stay('Soreness saved');};
+  $('.sheet').onsubmit=e=>{e.preventDefault();
+    const num=q=>{const v=parseFloat($(q).value);return isFinite(v)&&v>0?v:null;};
+    state.logs.push({id:Math.random().toString(36).slice(2),group:id,side:g.sided?side:'B',date:ago(when),exercise:$('#lg-ex').value.trim(),sets:num('#lg-sets'),reps:num('#lg-reps'),weight:num('#lg-kg')});
+    commitSore();for(const q of ['#lg-ex','#lg-sets','#lg-reps','#lg-kg'])$(q).value='';stay('Training saved');};
+  addEventListener('keydown',function esc(e){if(e.key==='Escape'){close();removeEventListener('keydown',esc);}});
+}
+
+/* Top controls */
+const note=()=>{document.getElementById('note-text').textContent='Saved on this device only.';};
+function setEditing(on){
+  editing=outlines=on;selPt=null;
+  document.body.classList.toggle('editing',on);
+  const a=document.getElementById('adj');a.setAttribute('aria-pressed',String(on));a.textContent=on?'Finish adjusting':'Adjust zones';
+  document.getElementById('copyz').hidden=!on;
+  note();if(on)document.getElementById('note-text').textContent='Adjustments save in this browser as you go.';
+  draw();
+}
+document.getElementById('adj').onclick=()=>setEditing(!editing);
+document.getElementById('copyz').onclick=()=>{
+  const text=JSON.stringify(zonesOf(GROUPS));
+  const done=()=>{document.getElementById('note-text').textContent='Copied. Paste it into the chat to make it permanent.';};
+  const fallback=()=>{modal.innerHTML='<button class="scrim" type="button" aria-label="Close"></button><div class="sheet" role="dialog" aria-modal="true"><div><h2>Copy zones</h2><p class="sub">Select all of this text, copy it, and paste it into the chat.</p></div><textarea class="copybox" id="zone-text" readonly></textarea><button class="primary" type="button">Close</button></div>';
+    const t=modal.querySelector('textarea');t.value=text;t.focus();t.select();
+    modal.querySelector('.scrim').onclick=modal.querySelector('.primary').onclick=hideModal;showModal();};
+  try{navigator.clipboard.writeText(text).then(done,fallback);}catch(e){fallback();}
+};
+document.addEventListener('touchstart',()=>{},{passive:true});
+note();draw();
+if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
+</script>
+</body>
+</html>
