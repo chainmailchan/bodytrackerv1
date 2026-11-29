@@ -13,6 +13,8 @@ A personal body tracker for iPhone and iPad, built as a web app and hosted on Gi
 
 Everything you log is saved in the browser on the device you use. Nothing is sent anywhere, and nothing syncs between devices.
 
+"Backup" saves one file with all entries, soreness and zone adjustments. Restoring it on another device either adds the missing entries or replaces everything there, which is also how to move data between iPhone and iPad.
+
 ## Files
 
 - `index.html` holds the whole app: styles, the muscle list with its zones, and the logic.

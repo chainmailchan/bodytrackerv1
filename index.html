@@ -199,6 +199,15 @@ button{cursor:pointer}
 .lane.axis div{display:flex;justify-content:space-between}
 .badge{display:inline-block;min-width:30px;text-align:center;margin-right:8px;padding:1px 5px;border:1px solid var(--ink);border-radius:4px;font-size:11px;font-weight:600}
 .acts{display:flex;gap:10px}
+.acts>*{flex:1}
+.filebtn{display:flex;align-items:center;justify-content:center;cursor:pointer;position:relative}
+.filebtn input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.found{border:1px solid var(--line);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:10px}
+.found b{font-weight:600}
+.danger{border:1px solid var(--recent);background:var(--surface);color:var(--recent);border-radius:8px;padding:10px 18px;min-height:44px;font-weight:600}
+.more{border-top:1px solid var(--line);padding-top:10px}
+.more summary{font-weight:600;font-size:14px;cursor:pointer;color:var(--accent)}
+.more .field{margin-top:10px}
 .copybox{width:100%;height:160px;border:1px solid var(--line);background:var(--stage);border-radius:8px;padding:10px;font:12px/1.4 ui-monospace,Menlo,monospace;color:inherit}
 .acts .primary{flex:1}
 .ghost{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:10px 18px;min-height:44px;font-weight:500}
@@ -216,6 +225,7 @@ button{cursor:pointer}
 <div class="note gut">
   <span id="note-text">Saved on this device only.</span>
   <span style="display:flex;gap:14px;flex:none">
+    <button class="link" type="button" id="bk">Backup</button>
     <button class="link" type="button" id="copyz" hidden>Copy zones</button>
     <button class="link" type="button" id="adj" aria-pressed="false">Adjust zones</button>
   </span>
@@ -584,7 +594,90 @@ function openLog(id){
 }
 
 /* Top controls */
-const note=()=>{document.getElementById('note-text').textContent='Saved on this device only.';};
+/* Backup and restore: one file holds entries, soreness and zone adjustments */
+const BKEY='bodytracker-last-backup';
+const lastBackup=()=>{try{return localStorage.getItem(BKEY);}catch(e){return null;}};
+const backupAge=()=>{const t=lastBackup();if(!t)return 'never';const n=daysSince(iso(new Date(t)));return n<0?'today':dayLabel(n);};
+const note=()=>{document.getElementById('note-text').textContent='Saved on this device only. Last backup: '+backupAge()+'.';};
+const backupText=()=>JSON.stringify({app:'bodytracker',version:1,exported:new Date().toISOString(),logs:state.logs,sore:state.sore,zones:zonesOf(GROUPS)});
+const okPts=p=>Array.isArray(p)&&p.length>2&&p.every(q=>Array.isArray(q)&&q.length===2&&q.every(n=>typeof n==='number'&&isFinite(n)&&n>=0&&n<=H));
+function applyZones(z){
+  if(!z||typeof z!=='object')return;
+  GROUPS.forEach(g=>{for(const v of ['front','back'])if(g[v]&&z[g.id]&&z[g.id][v])for(const sd in g[v])if(okPts(z[g.id][v][sd]))g[v][sd]=z[g.id][v][sd].map(q=>[Math.round(q[0]),Math.round(q[1])]);});
+  saveZones();
+}
+/* Reads backup text and returns only what is safe to use, or throws with a reason a person can act on */
+function readBackup(text){
+  let d;try{d=JSON.parse(text);}catch(e){throw new Error('That is not a backup file. It could not be read.');}
+  if(!d||d.app!=='bodytracker'||!Array.isArray(d.logs))throw new Error('That file is not a Body Tracker backup.');
+  const num=v=>typeof v==='number'&&isFinite(v)&&v>0?v:null;
+  const logs=d.logs.filter(l=>l&&typeof l.group==='string'&&/^\d{4}-\d\d-\d\d$/.test(l.date)&&['L','R','B'].includes(l.side))
+    .map(l=>({id:typeof l.id==='string'&&l.id?l.id:Math.random().toString(36).slice(2),group:l.group,side:l.side,date:l.date,exercise:typeof l.exercise==='string'?l.exercise.slice(0,120):'',sets:num(l.sets),reps:num(l.reps),weight:num(l.weight)}));
+  const sore={};if(d.sore&&typeof d.sore==='object')for(const k in d.sore)if(d.sore[k]===true&&/^[a-z]+:[LRC]$/.test(k))sore[k]=true;
+  return {logs,sore,zones:d.zones&&typeof d.zones==='object'?d.zones:null,exported:typeof d.exported==='string'?d.exported:'',skipped:d.logs.length-logs.length};
+}
+function openBackup(){
+  modal.innerHTML=`
+  <button class="scrim" type="button" aria-label="Close"></button>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="bk-t">
+    <div class="sheet-h"><div><h2 id="bk-t">Backup and restore</h2><p class="sub" id="bk-s"></p></div><button class="ghost" type="button" id="bk-close">Close</button></div>
+    <div class="field"><span>Back up</span>
+      <p class="hint">One file with all your entries, soreness and zone adjustments. Save it to Files or iCloud Drive.</p>
+      <button class="primary" type="button" id="bk-save">Save backup file</button></div>
+    <div class="field"><span>Restore</span>
+      <p class="hint">Choose a backup file. You see what is in it before anything changes.</p>
+      <label class="ghost filebtn">Choose backup file<input type="file" id="bk-file" accept=".json,.txt,application/json,text/plain"></label></div>
+    <div class="found" id="bk-found" hidden><div><b id="bk-f1"></b><p class="hint" id="bk-f2"></p></div>
+      <div class="acts"><button class="primary" type="button" id="bk-merge">Add to this device</button><button class="danger" type="button" id="bk-replace">Replace this device</button></div>
+      <p class="hint">Add keeps what is here and adds entries that are missing. Replace swaps everything here, including zones, for the backup.</p></div>
+    <p class="hint" id="bk-msg" role="status"></p>
+    <details class="more"><summary>If the file does not save or open</summary>
+      <div class="field"><p class="hint">Copy the backup as text and keep it in Notes, or paste backup text here to restore it.</p>
+        <button class="ghost" type="button" id="bk-copy">Copy backup as text</button>
+        <textarea class="copybox" id="bk-text" placeholder="Paste backup text here" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+        <button class="ghost" type="button" id="bk-read">Read pasted text</button></div></details>
+  </div>`;
+  showModal();
+  const $=q=>modal.querySelector(q),msg=t=>{$('#bk-msg').textContent=t;};
+  const sub=()=>{$('#bk-s').textContent=state.logs.length+(state.logs.length===1?' entry':' entries')+' on this device. Last backup: '+backupAge()+'.';};
+  sub();
+  $('.scrim').onclick=$('#bk-close').onclick=hideModal;
+  const done=()=>{try{localStorage.setItem(BKEY,new Date().toISOString());}catch(e){}sub();note();};
+  $('#bk-save').onclick=async()=>{
+    const text=backupText(),name='body-tracker-backup-'+today()+'.json';
+    let file=null;try{file=new File([text],name,{type:'application/json'});}catch(e){}
+    if(file&&navigator.canShare&&navigator.canShare({files:[file]})){
+      try{await navigator.share({files:[file],title:'Body Tracker backup'});done();toast('Backup saved');msg('');return;}
+      catch(e){if(e&&e.name==='AbortError'){msg('Backup was not saved, because the share sheet was closed.');return;}}
+    }
+    try{const url=URL.createObjectURL(new Blob([text],{type:'application/json'})),a=document.createElement('a');
+      a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);
+      done();msg('Backup file sent to your downloads. If nothing appeared, use the text option below.');}
+    catch(e){msg('This browser would not save a file. Use the text option below.');}
+  };
+  $('#bk-copy').onclick=()=>{const text=backupText(),t=$('#bk-text');
+    const ok=()=>{done();toast('Backup copied');},manual=()=>{t.value=text;t.focus();t.select();msg('Select all of the text in the box and copy it.');};
+    try{navigator.clipboard.writeText(text).then(ok,manual);}catch(e){manual();}};
+  let found=null,armed=false;
+  const show=text=>{armed=false;$('#bk-replace').textContent='Replace this device';
+    try{found=readBackup(text);}catch(e){found=null;$('#bk-found').hidden=true;msg(e.message);return;}
+    const have=new Set(state.logs.map(l=>l.id)),fresh=found.logs.filter(l=>!have.has(l.id)).length;
+    const when=found.exported?new Date(found.exported):null;
+    $('#bk-f1').textContent='Backup'+(when&&!isNaN(when)?' from '+when.toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})+', '+when.toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'}):'')+': '+found.logs.length+(found.logs.length===1?' entry':' entries');
+    $('#bk-f2').textContent=fresh+' not on this device yet.'+(found.skipped?' '+found.skipped+' unreadable '+(found.skipped===1?'entry':'entries')+' will be skipped.':'')+(found.zones?'':' It holds no zones.');
+    $('#bk-found').hidden=false;msg('');};
+  $('#bk-file').onchange=e=>{const f=e.target.files&&e.target.files[0];if(!f)return;
+    const r=new FileReader();r.onload=()=>show(String(r.result));r.onerror=()=>msg('That file could not be opened.');r.readAsText(f);e.target.value='';};
+  $('#bk-read').onclick=()=>{const v=$('#bk-text').value.trim();if(!v){msg('Paste the backup text into the box first.');return;}show(v);};
+  const finish=text=>{save();draw();sub();$('#bk-found').hidden=true;found=null;toast(text);};
+  $('#bk-merge').onclick=()=>{if(!found)return;const have=new Set(state.logs.map(l=>l.id));let n=0;
+    for(const l of found.logs)if(!have.has(l.id)){state.logs.push(l);n++;}
+    Object.assign(state.sore,found.sore);finish(n+(n===1?' entry added':' entries added'));};
+  $('#bk-replace').onclick=()=>{if(!found)return;
+    if(!armed){armed=true;$('#bk-replace').textContent='Tap again to replace';msg('Replacing removes the '+state.logs.length+(state.logs.length===1?' entry':' entries')+' on this device.');return;}
+    state.logs=found.logs;state.sore=found.sore;if(found.zones)applyZones(found.zones);finish('Replaced from backup');msg('');};
+}
+document.getElementById('bk').onclick=openBackup;
 function setEditing(on){
   editing=outlines=on;selPt=null;
   document.body.classList.toggle('editing',on);
